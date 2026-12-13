@@ -6,6 +6,7 @@
 #include <functiondiscoverykeys_devpkey.h>
 #include <objbase.h>
 #include <propidl.h>
+#include <spatialaudioclient.h>
 
 #include "Stream.h"
 
@@ -14,20 +15,36 @@
 namespace
 {
 	constexpr auto	retryMilliseconds = DWORD ( 1000 );
+
+	// One static object is enough to keep the encoder running; front left exists in every speaker layout
+	constexpr auto	spatialObject = AudioObjectType_FrontLeft;
+
+	template <class T>
+	void release ( T*& object )
+	{
+		if ( object != nullptr )
+			object->Release ();
+		object = nullptr;
+	}
 }
 //-----------------------------------------------------------------------------
 
-bool Stream::start ( IMMDevice* device, const config::Settings* live )
+bool Stream::start ( IMMDevice* device, const config::Settings* live, Kind streamKind, Stream* spatialCompanion )
 {
 	endpoint = device;
 	endpoint->AddRef ();
 	settings = live;
+	kind = streamKind;
+	companion = spatialCompanion;
 	state = {};
 
 	stopEvent = CreateEventW ( nullptr, TRUE, FALSE, nullptr );
+	wakeEvent = CreateEventW ( nullptr, FALSE, FALSE, nullptr );
 	retryEvent = CreateEventW ( nullptr, FALSE, FALSE, nullptr );
 	bufferEvent = CreateEventW ( nullptr, FALSE, FALSE, nullptr );
-	thread = stopEvent != nullptr && retryEvent != nullptr && bufferEvent != nullptr ? CreateThread ( nullptr, 0, threadEntry, this, 0, nullptr ) : nullptr;
+
+	const auto	hasEvents = stopEvent != nullptr && wakeEvent != nullptr && retryEvent != nullptr && bufferEvent != nullptr;
+	thread = hasEvents ? CreateThread ( nullptr, 0, threadEntry, this, 0, nullptr ) : nullptr;
 
 	if ( thread == nullptr )
 		stop ();
@@ -44,7 +61,7 @@ void Stream::stop ()
 		CloseHandle ( thread );
 	}
 
-	for ( auto* handle : { &thread, &stopEvent, &retryEvent, &bufferEvent } )
+	for ( auto* handle : { &thread, &stopEvent, &wakeEvent, &retryEvent, &bufferEvent } )
 	{
 		if ( *handle != nullptr )
 			CloseHandle ( *handle );
@@ -54,6 +71,11 @@ void Stream::stop ()
 	if ( endpoint != nullptr )
 		endpoint->Release ();
 	endpoint = nullptr;
+}
+
+void Stream::wake ()
+{
+	SetEvent ( wakeEvent );
 }
 
 HRESULT Stream::QueryInterface ( REFIID id, void** object )
@@ -110,7 +132,8 @@ void Stream::run ()
 		if ( play () == Outcome::stopped )
 			break;
 
-		if ( WaitForSingleObject ( stopEvent, retryMilliseconds ) == WAIT_OBJECT_0 )
+		const auto	handles = std::array { stopEvent, wakeEvent };
+		if ( WaitForMultipleObjects ( 2, handles.data (), FALSE, isSpatial () ? INFINITE : retryMilliseconds ) == WAIT_OBJECT_0 )
 			break;
 	}
 
@@ -133,7 +156,61 @@ Stream::Outcome Stream::play ()
 
 Stream::Outcome Stream::open ( Session& session )
 {
-	if ( FAILED ( endpoint->Activate ( __uuidof ( IAudioClient ), CLSCTX_INPROC_SERVER, nullptr, reinterpret_cast<void**> ( &session.client ) ) ) )
+	return isSpatial () ? openSpatial ( session ) : openShared ( session );
+}
+
+// Fails while spatial sound is off for the endpoint
+Stream::Outcome Stream::openSpatial ( Session& session )
+{
+	if ( FAILED ( endpoint->Activate ( __uuidof ( ISpatialAudioClient ), CLSCTX_INPROC_SERVER, nullptr, reinterpret_cast<void**> ( &session.spatialClient ) ) ) )
+		return Outcome::retry;
+
+	auto*	formats = static_cast<IAudioFormatEnumerator*> ( nullptr );
+	if ( FAILED ( session.spatialClient->GetSupportedAudioObjectFormatEnumerator ( &formats ) ) )
+		return Outcome::retry;
+
+	// The format belongs to the enumerator
+	auto*	objectFormat = static_cast<WAVEFORMATEX*> ( nullptr );
+	auto	result = formats->GetFormat ( 0, &objectFormat );
+	if ( SUCCEEDED ( result ) )
+	{
+		format.sampleRate = int ( objectFormat->nSamplesPerSec );
+		session.spatialClient->GetMaxFrameCount ( objectFormat, &session.bufferFrames );
+
+		auto	params = SpatialAudioObjectRenderStreamActivationParams {};
+		params.ObjectFormat = objectFormat;
+		params.StaticObjectTypeMask = spatialObject;
+		params.Category = AudioCategory_GameEffects;
+		params.EventHandle = bufferEvent;
+
+		auto	activation = PROPVARIANT {};
+		activation.vt = VT_BLOB;
+		activation.blob.cbSize = sizeof ( params );
+		activation.blob.pBlobData = reinterpret_cast<BYTE*> ( &params );
+
+		result = session.spatialClient->ActivateSpatialAudioStream ( &activation, IID_PPV_ARGS ( &session.spatialStream ) );
+	}
+	formats->Release ();
+
+	if ( FAILED ( result )
+		 || FAILED ( session.spatialStream->ActivateSpatialAudioObject ( spatialObject, &session.object ) )
+		 || FAILED ( session.spatialStream->Start () ) )
+		return Outcome::retry;
+
+	return Outcome::playing;
+}
+
+Stream::Outcome Stream::openShared ( Session& session )
+{
+	if ( FAILED ( endpoint->Activate ( __uuidof ( IAudioClient2 ), CLSCTX_INPROC_SERVER, nullptr, reinterpret_cast<void**> ( &session.client ) ) ) )
+		return Outcome::retry;
+
+	// Spatial sound dips all other audio for a second whenever an input device connects or disconnects,
+	// unless a stream of the game category is open
+	auto	properties = AudioClientProperties {};
+	properties.cbSize = sizeof ( properties );
+	properties.eCategory = AudioCategory_GameEffects;
+	if ( FAILED ( session.client->SetClientProperties ( &properties ) ) )
 		return Outcome::retry;
 
 	format.output16Bit = outputIs16Bit ();
@@ -173,15 +250,18 @@ Stream::Outcome Stream::open ( Session& session )
 	if ( ! fill ( session ) || FAILED ( session.client->Start () ) )
 		return Outcome::retry;
 
+	if ( companion != nullptr )
+		companion->wake ();
+
 	return Outcome::playing;
 }
 
 // The engine signals bufferEvent each period that frees space; the timeout only covers a stalled engine.
-// Open only never feeds the stream, that loop waits for stop or retry alone
+// Open only never feeds the shared stream, that loop waits for stop or retry alone
 Stream::Outcome Stream::loop ( const Session& session )
 {
 	const auto	handles = std::array { stopEvent, retryEvent, bufferEvent };
-	const auto	feeding = settings->mode != config::Mode::openOnly;
+	const auto	feeding = isSpatial () || settings->mode != config::Mode::openOnly;
 	const auto	timeout = DWORD ( session.bufferFrames * 2000ull / format.sampleRate );
 
 	for ( ;; )
@@ -198,6 +278,27 @@ Stream::Outcome Stream::loop ( const Session& session )
 }
 
 bool Stream::fill ( const Session& session )
+{
+	return isSpatial () ? fillSpatial ( session ) : fillShared ( session );
+}
+
+bool Stream::fillSpatial ( const Session& session )
+{
+	auto	available = UINT32 ( 0 );
+	auto	frames = UINT32 ( 0 );
+	if ( FAILED ( session.spatialStream->BeginUpdatingAudioObjects ( &available, &frames ) ) )
+		return false;
+
+	auto*	data = static_cast<BYTE*> ( nullptr );
+	auto	length = UINT32 ( 0 );
+	const auto	fetched = SUCCEEDED ( session.object->GetBuffer ( &data, &length ) );
+	if ( fetched )
+		ZeroMemory ( data, length );
+
+	return SUCCEEDED ( session.spatialStream->EndUpdatingAudioObjects () ) && fetched;
+}
+
+bool Stream::fillShared ( const Session& session )
 {
 	auto	padding = UINT32 ( 0 );
 	if ( FAILED ( session.client->GetCurrentPadding ( &padding ) ) )
@@ -222,9 +323,15 @@ void Stream::close ( Session& session )
 	if ( session.registered )
 		session.control->UnregisterAudioSessionNotification ( this );
 
-	for ( auto* object : { static_cast<IUnknown*> ( session.control ), static_cast<IUnknown*> ( session.render ), static_cast<IUnknown*> ( session.client ) } )
-		if ( object != nullptr )
-			object->Release ();
+	if ( session.spatialStream != nullptr )
+		session.spatialStream->Stop ();
+
+	release ( session.control );
+	release ( session.render );
+	release ( session.client );
+	release ( session.object );
+	release ( session.spatialStream );
+	release ( session.spatialClient );
 
 	session = {};
 }

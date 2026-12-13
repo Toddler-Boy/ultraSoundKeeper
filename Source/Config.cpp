@@ -32,7 +32,8 @@ config::Settings config::load ()
 		int ( read ( L"Frequency", 50 ) ),
 		int ( read ( L"Volume", 10 ) ),
 		read ( L"SleepWithDisplay", 0 ) != 0,
-		read ( L"SleepWithLock", 0 ) != 0 };
+		read ( L"SleepWithLock", 0 ) != 0,
+		read ( L"KeepSpatialSoundEnabled", 0 ) != 0 };
 }
 
 void config::save ( const Settings& settings )
@@ -43,5 +44,6 @@ void config::save ( const Settings& settings )
 	write ( L"Volume", DWORD ( settings.volumeTenths ) );
 	write ( L"SleepWithDisplay", settings.sleepWithDisplay ? 1 : 0 );
 	write ( L"SleepWithLock", settings.sleepWithLock ? 1 : 0 );
+	write ( L"KeepSpatialSoundEnabled", settings.keepSpatialSound ? 1 : 0 );
 }
 //-----------------------------------------------------------------------------

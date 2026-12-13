@@ -19,14 +19,16 @@
 
 namespace
 {
-	constexpr auto	maxStreams = 16;
+	constexpr auto	maxStreams = 32;
 	constexpr auto	deviceMessage = UINT ( WM_APP + 2 );
 	constexpr auto	powerMessage = UINT ( WM_APP + 3 );
+	constexpr auto	propertyMessage = UINT ( WM_APP + 4 );
 	constexpr auto	restartTimer = UINT_PTR ( 1 );
+	constexpr auto	wakeTimer = UINT_PTR ( 2 );
 	constexpr auto	restartSettleMilliseconds = UINT ( 200 );
 
-	// Any device coming, going, changing state or becoming the default gets the outputs re-picked; a burst of events
-	// collapses into one restart through the timer
+	// Any device coming, going, changing state or becoming the default gets the outputs re-picked. Switching spatial
+	// sound shows up as changed properties, those wake the streams. A burst of events collapses into one through a timer
 	struct DeviceListener final : IMMNotificationClient
 	{
 		HWND	window;
@@ -52,7 +54,11 @@ namespace
 		HRESULT STDMETHODCALLTYPE OnDeviceStateChanged ( LPCWSTR, DWORD ) override { return changed (); }
 		HRESULT STDMETHODCALLTYPE OnDeviceAdded ( LPCWSTR ) override { return changed (); }
 		HRESULT STDMETHODCALLTYPE OnDeviceRemoved ( LPCWSTR ) override { return changed (); }
-		HRESULT STDMETHODCALLTYPE OnPropertyValueChanged ( LPCWSTR, const PROPERTYKEY ) override { return S_OK; }
+		HRESULT STDMETHODCALLTYPE OnPropertyValueChanged ( LPCWSTR, const PROPERTYKEY ) override
+		{
+			PostMessageW ( window, propertyMessage, 0, 0 );
+			return S_OK;
+		}
 
 		HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged ( EDataFlow flow, ERole role, LPCWSTR ) override
 		{
@@ -103,19 +109,33 @@ namespace
 		}
 	}
 
-	void addStream ( IMMDevice* device )
+	Stream* addStream ( IMMDevice* device, Stream::Kind kind, Stream* companion )
 	{
-		if ( streamCount == maxStreams || ! wanted ( device ) )
-			return;
+		if ( streamCount == maxStreams )
+			return nullptr;
 
 		auto*	stream = heap::create<Stream> ();
 		if ( stream == nullptr )
+			return nullptr;
+
+		if ( ! stream->start ( device, settings, kind, companion ) )
+		{
+			heap::destroy ( stream );
+			return nullptr;
+		}
+
+		streams[ streamCount++ ] = stream;
+		return stream;
+	}
+
+	// The spatial stream comes first, so closing in reverse order stops the shared stream that wakes it before it goes
+	void addStreams ( IMMDevice* device )
+	{
+		if ( ! wanted ( device ) )
 			return;
 
-		if ( stream->start ( device, settings ) )
-			streams[ streamCount++ ] = stream;
-		else
-			heap::destroy ( stream );
+		auto*	spatial = settings->keepSpatialSound ? addStream ( device, Stream::Kind::spatial, nullptr ) : nullptr;
+		addStream ( device, Stream::Kind::shared, spatial );
 	}
 
 	void openStreams ()
@@ -129,7 +149,7 @@ namespace
 			auto*	device = static_cast<IMMDevice*> ( nullptr );
 			if ( SUCCEEDED ( enumerator->GetDefaultAudioEndpoint ( eRender, eConsole, &device ) ) )
 			{
-				addStream ( device );
+				addStreams ( device );
 				device->Release ();
 			}
 			return;
@@ -146,7 +166,7 @@ namespace
 			auto*	device = static_cast<IMMDevice*> ( nullptr );
 			if ( SUCCEEDED ( collection->Item ( i, &device ) ) )
 			{
-				addStream ( device );
+				addStreams ( device );
 				device->Release ();
 			}
 		}
@@ -156,13 +176,13 @@ namespace
 
 	void closeStreams ()
 	{
-		for ( auto* stream : std::span ( streams.data (), size_t ( streamCount ) ) )
+		while ( streamCount > 0 )
 		{
+			auto*	stream = streams[ --streamCount ];
 			stream->stop ();
 			heap::destroy ( stream );
 		}
 
-		streamCount = 0;
 		open = false;
 	}
 
@@ -242,7 +262,19 @@ bool keeper::onMessage ( HWND, UINT message, WPARAM wParam, LPARAM )
 			scheduleRestart ();
 			return true;
 
+		case propertyMessage:
+			SetTimer ( window, wakeTimer, restartSettleMilliseconds, nullptr );
+			return true;
+
 		case WM_TIMER:
+			if ( wParam == wakeTimer )
+			{
+				KillTimer ( window, wakeTimer );
+				for ( auto* stream : std::span ( streams.data (), size_t ( streamCount ) ) )
+					stream->wake ();
+				return true;
+			}
+
 			if ( wParam != restartTimer )
 				return false;
 			KillTimer ( window, restartTimer );

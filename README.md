@@ -10,6 +10,8 @@ Many AV receivers and monitors drop the HDMI or SPDIF audio link as soon as noth
 - Stream modes: Silence, Fluctuate, Sine, White noise, Pink noise, Open only
 - Frequency and volume for the modes that have one, from the menu
 - Every change is heard at once, volume changes ramp over 10 ms, nothing pops or restarts
+- Stops the one second dropout spatial sound produces whenever a mouse, keyboard or gamepad connects or disconnects
+- Optionally keeps the receiver in Dolby Atmos or DTS:X all the time, not only while a game plays
 - Sleeps while the PC sleeps, optionally while the display is off or the session is locked
 - Pause and resume from the menu
 - Follows the light or dark taskbar theme and the display scaling
@@ -26,6 +28,14 @@ Many AV receivers and monitors drop the HDMI or SPDIF audio link as soon as noth
 
 Fluctuate feeds the Dolby Atmos encoder in Windows something it turns into a faint hum on some setups. That is why Silence is the default here.
 
+## Spatial sound
+
+With Dolby Atmos or DTS:X for home theater switched on in Windows, two things get better while ultraSoundKeeper runs.
+
+Windows drops all sound for about a second whenever an input device connects or disconnects, for example a Bluetooth mouse going to sleep. ultraSoundKeeper prevents that, in every mode, with nothing to set up.
+
+Windows also only sends Atmos or DTS:X while a game or app plays spatial sound, and plain multichannel sound the rest of the time. The receiver switches formats back and forth, often with a different level. Tick "Keep spatial sound active" in the menu and the receiver stays in Atmos or DTS:X for everything.
+
 ## Requirements
 
 - Windows 11, 64-bit
@@ -34,7 +44,7 @@ Fluctuate feeds the Dolby Atmos encoder in Windows something it turns into a fai
 
 Run `ultraSoundKeeper.exe` from the folder you want to keep it in. On first launch it adds itself to the Windows startup list; untick "Start with Windows" in the right-click menu to turn that off.
 
-Right-click the icon for Mode, Frequency, Volume, Outputs, Sleep, Start with Windows, Pause and Exit. Settings live under `HKCU\Software\ultraSoundKeeper`.
+Right-click the icon for Mode, Frequency, Volume, Outputs, Sleep, Keep spatial sound active, Start with Windows, Pause and Exit. Settings live under `HKCU\Software\ultraSoundKeeper`.
 
 Windows 11 puts new tray icons into the overflow menu (^). Drag the icon onto the taskbar once and Windows remembers its place.
 

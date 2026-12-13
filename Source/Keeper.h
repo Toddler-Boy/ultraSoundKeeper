@@ -15,7 +15,7 @@ namespace keeper
 	bool start ( HWND window, const config::Settings* settings );
 	void stop ();
 
-	// After a change of outputs or of open only; everything else the streams pick up by themselves
+	// After a change of outputs, open only or keeping spatial sound; everything else the streams pick up by themselves
 	void restart ();
 	void setPaused ( bool paused );
 

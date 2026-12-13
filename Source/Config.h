@@ -32,6 +32,7 @@ namespace config
 		int		volumeTenths;	// in 0.1 % steps
 		bool	sleepWithDisplay;
 		bool	sleepWithLock;
+		bool	keepSpatialSound;	// a silent spatial object per output, so the output stays in its spatial format
 	};
 
 	[[ nodiscard ]] Settings load ();

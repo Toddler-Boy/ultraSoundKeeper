@@ -34,6 +34,7 @@ namespace
 	constexpr auto	commandAutostart = UINT ( 82 );
 	constexpr auto	commandPause = UINT ( 83 );
 	constexpr auto	commandExit = UINT ( 84 );
+	constexpr auto	commandKeepSpatialSound = UINT ( 85 );
 
 	struct Option
 	{
@@ -150,7 +151,7 @@ namespace
 		return radioMenu ( std::span ( labels.data (), options.size () ), firstCommand, it != options.end () ? int ( it - options.begin () ) : -1 );
 	}
 
-	// The streams pick mode, frequency and volume up by themselves; the device set and open only need a restart
+	// The streams pick mode, frequency and volume up by themselves; the set of streams and open only need a restart
 	void onCommand ( UINT command )
 	{
 		const auto	previous = settings;
@@ -167,6 +168,8 @@ namespace
 			settings.sleepWithDisplay = ! settings.sleepWithDisplay;
 		else if ( command == commandSleepLock )
 			settings.sleepWithLock = ! settings.sleepWithLock;
+		else if ( command == commandKeepSpatialSound )
+			settings.keepSpatialSound = ! settings.keepSpatialSound;
 		else if ( command == commandAutostart )
 			autostart::setEnabled ( ! autostart::isEnabled () );
 		else if ( command == commandPause )
@@ -184,7 +187,7 @@ namespace
 
 		const auto	openOnly = settings.mode == config::Mode::openOnly;
 		const auto	wasOpenOnly = previous.mode == config::Mode::openOnly;
-		if ( settings.outputs != previous.outputs || openOnly != wasOpenOnly )
+		if ( settings.outputs != previous.outputs || openOnly != wasOpenOnly || settings.keepSpatialSound != previous.keepSpatialSound )
 			keeper::restart ();
 
 		showIcon ();
@@ -206,6 +209,7 @@ namespace
 		AppendMenuW ( sleep, MF_STRING | ( settings.sleepWithDisplay ? MF_CHECKED : 0 ), commandSleepDisplay, L"When the display is off" );
 		AppendMenuW ( sleep, MF_STRING | ( settings.sleepWithLock ? MF_CHECKED : 0 ), commandSleepLock, L"When the session is locked" );
 		AppendMenuW ( menu, MF_POPUP, UINT_PTR ( sleep ), L"Sleep" );
+		AppendMenuW ( menu, MF_STRING | ( settings.keepSpatialSound ? MF_CHECKED : 0 ), commandKeepSpatialSound, L"Keep spatial sound active" );
 
 		AppendMenuW ( menu, MF_SEPARATOR, 0, nullptr );
 		AppendMenuW ( menu, MF_STRING | ( autostart::isEnabled () ? MF_CHECKED : 0 ), commandAutostart, L"Start with Windows" );

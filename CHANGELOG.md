@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 (2026-12-13)
+
+- With spatial sound on (Dolby Atmos or DTS:X for home theater), all sound used to drop out for a second whenever a mouse, keyboard or gamepad connected or disconnected. This no longer happens while ultraSoundKeeper runs
+- New option "Keep spatial sound active": the receiver stays in Atmos or DTS:X all the time, not only while a game plays, so it no longer switches formats and levels between apps
+
 ## 1.1.0 (2026-10-25)
 
 - The right-click menu follows the dark taskbar theme
