@@ -40,7 +40,7 @@ add_executable (ultraSoundKeeper WIN32
 	Source/Stream.cpp
 	Source/Stream.h)
 
-target_compile_definitions (ultraSoundKeeper PRIVATE APP_VERSION="${VERSION}")
+target_compile_definitions (ultraSoundKeeper PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX APP_VERSION="${VERSION}")
 target_compile_options (ultraSoundKeeper PRIVATE /GR-)
 target_link_libraries (ultraSoundKeeper PRIVATE ultra-tiny gdi32 shell32 ole32 avrt powrprof wtsapi32)
 set_property (DIRECTORY PROPERTY VS_STARTUP_PROJECT ultraSoundKeeper)
