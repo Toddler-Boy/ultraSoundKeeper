@@ -11,13 +11,16 @@
 #include "Config.h"
 #include "GUI_TrayIcon.h"
 #include "Keeper.h"
+#include "NoCrt.h"
 #include "Text.h"
+#include "Updater.h"
 
 //-----------------------------------------------------------------------------
 
 namespace
 {
 	constexpr auto	trayMessage = UINT ( WM_APP + 1 );
+	constexpr auto	updateMessage = UINT ( WM_APP + 5 );	// 2 to 4 are Keeper's
 	constexpr auto	trayUid = UINT ( 1 );
 
 	// Shared with Sound Keeper on purpose: starting this stops a running one, and the other way round
@@ -35,6 +38,7 @@ namespace
 	constexpr auto	commandPause = UINT ( 83 );
 	constexpr auto	commandExit = UINT ( 84 );
 	constexpr auto	commandKeepSpatialSound = UINT ( 85 );
+	constexpr auto	commandUpdate = UINT ( 86 );
 
 	struct Option
 	{
@@ -172,6 +176,11 @@ namespace
 			settings.keepSpatialSound = ! settings.keepSpatialSound;
 		else if ( command == commandAutostart )
 			autostart::setEnabled ( ! autostart::isEnabled () );
+		else if ( command == commandUpdate )
+		{
+			updater::checkNow ();
+			return;
+		}
 		else if ( command == commandPause )
 		{
 			paused = ! paused;
@@ -213,6 +222,7 @@ namespace
 
 		AppendMenuW ( menu, MF_SEPARATOR, 0, nullptr );
 		AppendMenuW ( menu, MF_STRING | ( autostart::isEnabled () ? MF_CHECKED : 0 ), commandAutostart, L"Start with Windows" );
+		AppendMenuW ( menu, MF_STRING, commandUpdate, L"Check for updates" );
 		AppendMenuW ( menu, MF_STRING, commandPause, paused ? L"Resume" : L"Pause" );
 		AppendMenuW ( menu, MF_SEPARATOR, 0, nullptr );
 		AppendMenuW ( menu, MF_STRING, commandExit, L"Exit" );
@@ -239,6 +249,14 @@ namespace
 
 		switch ( message )
 		{
+			// The new exe takes over like any second instance, through the stop event
+			case updateMessage:
+				if ( updater::Result ( wParam ) == updater::Result::installed )
+					updater::restart ();
+				else if ( lParam != 0 )
+					updater::showResult ( updater::Result ( wParam ) );
+				return 0;
+
 			case WM_SETTINGCHANGE:
 				if ( lParam != 0 && text::equals ( reinterpret_cast<const wchar_t*> ( lParam ), L"ImmersiveColorSet" ) )
 				{
@@ -303,63 +321,58 @@ namespace
 		ResetEvent ( stopEvent );
 		return taken;
 	}
-
-	int run ()
-	{
-		const auto	stopEvent = CreateEventW ( nullptr, TRUE, FALSE, stopEventName );
-		const auto	mutex = CreateMutexW ( nullptr, TRUE, mutexName );
-		if ( stopEvent == nullptr || mutex == nullptr )
-			return 1;
-
-		if ( text::equals ( text::arguments (), L"kill", true ) )
-		{
-			SetEvent ( stopEvent );
-			return 0;
-		}
-
-		if ( ! claimInstance ( stopEvent, mutex ) )
-			return 1;
-
-		if ( FAILED ( CoInitializeEx ( nullptr, COINIT_MULTITHREADED | COINIT_DISABLE_OLE1DDE ) ) )
-			return 1;
-
-		autostart::initialise ();
-		settings = config::load ();
-		allowDarkMenus ();
-		SetProcessDpiAwarenessContext ( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 );
-		taskbarCreated = RegisterWindowMessageW ( L"TaskbarCreated" );
-
-		window = createWindow ();
-		if ( window == nullptr )
-			return 1;
-
-		auto	stopWait = HANDLE ( nullptr );
-		RegisterWaitForSingleObject ( &stopWait, stopEvent, onStopEvent, nullptr, INFINITE, WT_EXECUTEONLYONCE );
-
-		if ( ! keeper::start ( window, &settings ) )
-		{
-			MessageBoxW ( nullptr, L"Cannot initialize WASAPI.", L"ultraSoundKeeper", MB_ICONERROR | MB_OK | MB_SYSTEMMODAL );
-			return 1;
-		}
-
-		showIcon ();
-
-		auto	message = MSG {};
-		while ( GetMessageW ( &message, nullptr, 0, 0 ) > 0 )
-			DispatchMessageW ( &message );
-
-		keeper::stop ();
-		UnregisterWait ( stopWait );
-		CoUninitialize ();
-		ReleaseMutex ( mutex );
-		return 0;
-	}
 }
 //-----------------------------------------------------------------------------
 
-// The linker's entry point (/ENTRY), there is no C runtime to call a WinMain
-extern "C" void entry ()
+int appMain ()
 {
-	ExitProcess ( UINT ( run () ) );
+	const auto	stopEvent = CreateEventW ( nullptr, TRUE, FALSE, stopEventName );
+	const auto	mutex = CreateMutexW ( nullptr, TRUE, mutexName );
+	if ( stopEvent == nullptr || mutex == nullptr )
+		return 1;
+
+	if ( text::equals ( text::arguments (), L"kill", true ) )
+	{
+		SetEvent ( stopEvent );
+		return 0;
+	}
+
+	if ( ! claimInstance ( stopEvent, mutex ) )
+		return 1;
+
+	if ( FAILED ( CoInitializeEx ( nullptr, COINIT_MULTITHREADED | COINIT_DISABLE_OLE1DDE ) ) )
+		return 1;
+
+	autostart::initialize ( L"ultraSoundKeeper" );
+	settings = config::load ();
+	allowDarkMenus ();
+	SetProcessDpiAwarenessContext ( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 );
+	taskbarCreated = RegisterWindowMessageW ( L"TaskbarCreated" );
+
+	window = createWindow ();
+	if ( window == nullptr )
+		return 1;
+
+	auto	stopWait = HANDLE ( nullptr );
+	RegisterWaitForSingleObject ( &stopWait, stopEvent, onStopEvent, nullptr, INFINITE, WT_EXECUTEONLYONCE );
+
+	if ( ! keeper::start ( window, &settings ) )
+	{
+		MessageBoxW ( nullptr, L"Cannot initialize WASAPI.", L"ultraSoundKeeper", MB_ICONERROR | MB_OK | MB_SYSTEMMODAL );
+		return 1;
+	}
+
+	updater::start ( { L"Toddler-Boy/ultraSoundKeeper", L"ultraSoundKeeper.exe", L"ultraSoundKeeper", L"" APP_VERSION, window, updateMessage } );
+	showIcon ();
+
+	auto	message = MSG {};
+	while ( GetMessageW ( &message, nullptr, 0, 0 ) > 0 )
+		DispatchMessageW ( &message );
+
+	keeper::stop ();
+	UnregisterWait ( stopWait );
+	CoUninitialize ();
+	ReleaseMutex ( mutex );
+	return 0;
 }
 //-----------------------------------------------------------------------------

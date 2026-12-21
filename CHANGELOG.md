@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0 (2026-12-21)
+
+- ultraSoundKeeper keeps itself up to date: once a day it checks GitHub for a new release, installs it and restarts. "Check for updates" in the right-click menu does it right away
+
 ## 1.2.0 (2026-12-13)
 
 - With spatial sound on (Dolby Atmos or DTS:X for home theater), all sound used to drop out for a second whenever a mouse, keyboard or gamepad connected or disconnected. This no longer happens while ultraSoundKeeper runs

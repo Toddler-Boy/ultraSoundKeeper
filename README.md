@@ -16,6 +16,7 @@ Many AV receivers and monitors drop the HDMI or SPDIF audio link as soon as noth
 - Pause and resume from the menu
 - Follows the light or dark taskbar theme and the display scaling
 - Optional start with Windows (right-click menu)
+- Keeps itself up to date: checks GitHub once a day for a new release and installs it
 - About 19 KB, no installer, no runtime, no settings files
 
 ## Modes
@@ -44,7 +45,7 @@ Windows also only sends Atmos or DTS:X while a game or app plays spatial sound, 
 
 Run `ultraSoundKeeper.exe` from the folder you want to keep it in. On first launch it adds itself to the Windows startup list; untick "Start with Windows" in the right-click menu to turn that off.
 
-Right-click the icon for Mode, Frequency, Volume, Outputs, Sleep, Keep spatial sound active, Start with Windows, Pause and Exit. Settings live under `HKCU\Software\ultraSoundKeeper`.
+Right-click the icon for Mode, Frequency, Volume, Outputs, Sleep, Keep spatial sound active, Start with Windows, Check for updates, Pause and Exit. Settings live under `HKCU\Software\ultraSoundKeeper`.
 
 Windows 11 puts new tray icons into the overflow menu (^). Drag the icon onto the taskbar once and Windows remembers its place.
 
@@ -52,7 +53,7 @@ Starting it a second time replaces the running instance, a running Sound Keeper 
 
 ## Building
 
-Needs Visual Studio 2026 with the Clang toolset and CMake 4.2 or newer.
+Needs Visual Studio 2026 with the Clang toolset and CMake 4.2 or newer. Clone with `--recurse-submodules`, the shared base [ultra-tiny](https://github.com/Toddler-Boy/ultra-tiny) is a submodule.
 
 ```
 cmake --preset vs
